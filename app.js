@@ -466,7 +466,10 @@ document.addEventListener('visibilitychange', () => {
   else { if (Lock.away && Date.now() - Lock.away > 60000 && !Lock.pause) Lock.show(); Lock.away = 0; autoSync(500); }
 });
 addEventListener('online', () => autoSync(500));
-if (window.visualViewport) { const f = () => { const k = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop); document.documentElement.style.setProperty('--kb', k + 'px'); document.documentElement.classList.toggle('kb', k > 80); }; visualViewport.addEventListener('resize', f); visualViewport.addEventListener('scroll', f); }
+if (window.visualViewport) { const f = () => { if (visualViewport.scale > 1.02) return; const k = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop); document.documentElement.style.setProperty('--kb', k + 'px'); document.documentElement.classList.toggle('kb', k > 80); }; visualViewport.addEventListener('resize', f); visualViewport.addEventListener('scroll', f); }
+
+// 아이폰은 글 쓰는 칸을 누를 때 화면을 저절로 확대한다. 손가락 확대는 그대로 된다.
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) $('meta[name=viewport]').content += ', maximum-scale=1';
 
 (async () => {
   try { await Store.open(); } catch (e) { view.textContent = '이 브라우저에서는 저장할 수 없어. 사생활 보호 모드라면 끄고 다시 열어줘.'; return; }

@@ -1,6 +1,6 @@
-@font-face { font-family: Gowun; src: url(gowun-regular.woff2) format('woff2'); font-weight: 400; font-display: swap; }
-@font-face { font-family: Gowun; src: url(gowun-bold.woff2) format('woff2'); font-weight: 700; font-display: swap; }
-@font-face { font-family: DiaryHand; src: url(hand.woff2) format('woff2'); font-display: swap; size-adjust: 125%; }
+@font-face { font-family: Gowun; src: url(gowun-regular.woff2) format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: Gowun; src: url(gowun-bold.woff2) format('woff2'); font-weight: 700; font-display: block; }
+@font-face { font-family: DiaryHand; src: url(hand.woff2) format('woff2'); font-display: block; size-adjust: 125%; }
 :root, [data-theme="dark"] {
   color-scheme: dark;
   --c-g: #8FC1A0; --c-o: #D9C79A; --h-y: rgba(244,200,80,.38); --h-p: rgba(232,120,146,.42); --h-g: rgba(110,180,135,.42); --h-b: rgba(110,160,225,.42);
@@ -14,7 +14,8 @@
   --wine: #5E1526; --rose: #5E1526;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scrollbar-gutter: stable; overflow-x: clip; touch-action: manipulation; }
+a, button, input, textarea, label, [contenteditable] { touch-action: manipulation; }
 body { margin: 0; background: var(--bg); color: var(--ink); font-family: '함초롬바탕', 'HCR Batang', Gowun, serif; font-size: 16px; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
 [hidden] { display: none !important; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -55,7 +56,7 @@ input[type=text], input[type=search], input[type=password], input[type=date] { b
 .row .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 14px; color: var(--soft); margin-top: 4px; }
 .row .acts { display: flex; flex: none; margin: -2px -12px 0 0; }
 .row .acts button { width: 42px; height: 46px; display: flex; align-items: center; justify-content: center; color: var(--soft); }
-.grip { touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; }
+.row .acts .grip { touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; }
 .row.drag { z-index: 3; background: var(--panel); }
 .dragging .row:not(.drag) { transition: transform .15s; }
 .month { font-size: 14px; color: var(--soft); padding: 18px 0 8px; }
@@ -78,6 +79,7 @@ figure { margin: 24px 0; position: relative; }
 figure img, figure video { width: 100%; display: block; background: var(--hint); max-height: 80vh; object-fit: contain; }
 figure .ctl { position: absolute; top: 8px; right: 8px; width: 44px; height: 44px; border-radius: 4px; background: rgba(20, 17, 16, .82); color: #F6F1E6; display: flex; align-items: center; justify-content: center; }
 figcaption { text-align: center; font-size: 14px; color: var(--soft); padding-top: 8px; min-height: 30px; outline: 0; }
+.write figcaption { font-size: 16px; }
 .write figcaption:empty::before { content: '사진 설명'; opacity: .8; }
 .tools { position: fixed; z-index: 5; left: 0; right: 0; bottom: var(--kb, 0px); background: var(--bg); border-top: 1px solid var(--line); padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px); }
 .kb .tools { padding-bottom: 8px; }

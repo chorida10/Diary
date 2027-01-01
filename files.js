@@ -1,0 +1,199 @@
+'use strict';
+/* ZIP 읽기·쓰기, 글 정리, 전자책(EPUB) 만들기 */
+
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+// entries: [{name, data: string | Blob}]
+async function makeZip(entries, type) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let pos = 0;
+  const d = new Date();
+  const dt = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const tm = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  for (const e of entries) {
+    const name = enc.encode(e.name);
+    const blob = typeof e.data === 'string' ? new Blob([e.data]) : e.data;
+    const crc = crc32(new Uint8Array(await blob.arrayBuffer()));
+    const head = (sig, len) => { const b = new DataView(new ArrayBuffer(len)); b.setUint32(0, sig, true); return b; };
+    const common = (b, o) => {
+      b.setUint16(o, 20, true); b.setUint16(o + 2, 0x0800, true); b.setUint16(o + 4, 0, true);
+      b.setUint16(o + 6, tm, true); b.setUint16(o + 8, dt, true); b.setUint32(o + 10, crc, true);
+      b.setUint32(o + 14, blob.size, true); b.setUint32(o + 18, blob.size, true); b.setUint16(o + 22, name.length, true);
+    };
+    const l = head(0x04034b50, 30); common(l, 4);
+    const c = head(0x02014b50, 46); c.setUint16(4, 20, true); common(c, 6); c.setUint32(42, pos, true);
+    parts.push(l.buffer, name, blob);
+    central.push(c.buffer, name);
+    pos += 30 + name.length + blob.size;
+  }
+  const size = central.reduce((s, x) => s + x.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+  end.setUint32(12, size, true); end.setUint32(16, pos, true);
+  return new Blob([...parts, ...central, end.buffer], { type });
+}
+
+async function readZip(file) {
+  const tail = new DataView(await file.slice(Math.max(0, file.size - 65557)).arrayBuffer());
+  let e = tail.byteLength - 22;
+  while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('이 일기장에서 만든 백업 파일이 아니야.');
+  const count = tail.getUint16(e + 10, true), size = tail.getUint32(e + 12, true), at = tail.getUint32(e + 16, true);
+  const cd = new DataView(await file.slice(at, at + size).arrayBuffer());
+  const out = new Map(), dec = new TextDecoder();
+  let p = 0;
+  for (let i = 0; i < count; i++) {
+    const method = cd.getUint16(p + 10, true), crc = cd.getUint32(p + 16, true), csize = cd.getUint32(p + 20, true);
+    const nl = cd.getUint16(p + 28, true), xl = cd.getUint16(p + 30, true), cl = cd.getUint16(p + 32, true), lo = cd.getUint32(p + 42, true);
+    const name = dec.decode(new Uint8Array(cd.buffer, p + 46, nl));
+    const lh = new DataView(await file.slice(lo, lo + 30).arrayBuffer());
+    const start = lo + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+    let blob = file.slice(start, start + csize);
+    if (method === 8) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    else if (method !== 0) throw new Error('읽을 수 없는 압축 방식이야.');
+    if (!name.endsWith('/') && crc32(new Uint8Array(await blob.arrayBuffer())) !== crc) throw new Error('백업 파일이 손상됐어.');
+    out.set(name, blob);
+    p += 46 + nl + xl + cl;
+  }
+  return out;
+}
+
+/* 허용한 태그만 남긴다. 저장, 불러오기, 전자책이 모두 이 함수를 지난다. */
+const KEEP = { P: 'p', DIV: 'p', H1: 'h2', H2: 'h2', H3: 'h2', BLOCKQUOTE: 'blockquote', HR: 'hr', B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', BR: 'br', FIGURE: 'figure', FIGCAPTION: 'figcaption' };
+const BLOCKS = new Set(['p', 'h2', 'blockquote', 'hr', 'figure']);
+const SKIP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'BUTTON', 'IMG', 'VIDEO', 'IFRAME', 'OBJECT', 'SVG', 'MATH']);
+const isId = (s) => /^[A-Za-z0-9-]{1,64}$/.test(s || '');
+
+function cleanHtml(html) {
+  const src = new DOMParser().parseFromString('<body>' + (html || ''), 'text/html').body;
+  const doc = document.implementation.createHTMLDocument('');
+  const root = doc.createElement('div');
+  const bad = (n) => n.nodeType === 1 && (SKIP.has(n.nodeName.toUpperCase()) || n.classList.contains('ctl'));
+  const one = (n, to) => {
+    if (n.nodeType === 3) { to.append(n.data); return; }
+    if (n.nodeType !== 1 || bad(n)) return;
+    const t = KEEP[n.nodeName];
+    if (t === 'br') to.append(doc.createElement('br'));
+    else if (t === 'strong' || t === 'em') { const x = doc.createElement(t); inline(n, x); to.append(x); }
+    else { if (BLOCKS.has(t) && to.hasChildNodes()) to.append(doc.createElement('br')); inline(n, to); }
+  };
+  const inline = (from, to) => { for (const n of from.childNodes) one(n, to); };
+  const block = (from) => {
+    let loose = null;
+    for (const n of from.childNodes) {
+      if ((n.nodeType !== 1 && n.nodeType !== 3) || bad(n)) continue;
+      const t = n.nodeType === 1 ? KEEP[n.nodeName] : null;
+      if (t === 'hr') { loose = null; root.append(doc.createElement('hr')); continue; }
+      if (t === 'figure') {
+        loose = null;
+        if (!isId(n.dataset.media)) continue;
+        const f = doc.createElement('figure'), c = doc.createElement('figcaption'), cap = n.querySelector('figcaption');
+        f.dataset.media = n.dataset.media; f.dataset.kind = n.dataset.kind === 'video' ? 'video' : 'image';
+        c.textContent = cap ? cap.textContent.trim() : ''; f.append(c); root.append(f); continue;
+      }
+      const nested = n.nodeType === 1 && t !== 'blockquote' && n.querySelector('p,div,h1,h2,h3,blockquote,hr,figure');
+      if (nested) { loose = null; block(n); continue; }
+      if (BLOCKS.has(t)) { loose = null; const x = doc.createElement(t); inline(n, x); root.append(x); continue; }
+      if (n.nodeType === 3 && !loose && !n.data.trim()) continue;
+      if (!loose) { loose = doc.createElement('p'); root.append(loose); }
+      one(n, loose);
+    }
+  };
+  block(src);
+  return root.innerHTML;
+}
+const htmlText = (html) => { const d = new DOMParser().parseFromString(html || '', 'text/html'); d.querySelectorAll('br').forEach((x) => x.replaceWith('\n')); d.querySelectorAll('p,h2,blockquote,figcaption').forEach((x) => x.append('\n')); return d.body.textContent.replace(/\n+/g, '\n').trim(); };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const textToHtml = (t) => String(t || '').split(/\n+/).filter((x) => x.trim()).map((x) => '<p>' + esc(x) + '</p>').join('');
+const mediaIn = (html) => [...(html || '').matchAll(/data-media="([A-Za-z0-9-]+)"/g)].map((m) => m[1]);
+
+function loadImage(blob) {
+  return new Promise((ok, no) => {
+    const i = new Image(), u = URL.createObjectURL(blob);
+    i.onload = () => { ok(i); setTimeout(() => URL.revokeObjectURL(u), 2000); };
+    i.onerror = () => { URL.revokeObjectURL(u); no(new Error('이 사진은 열 수 없어.')); };
+    i.src = u;
+  });
+}
+async function drawCover(book, photo) {
+  const W = 1200, H = 1800, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  await document.fonts.load('96px Gowun', '가').catch(() => {});
+  g.fillStyle = book.color || '#5E1526'; g.fillRect(0, 0, W, H);
+  if (photo) {
+    const img = await loadImage(photo), s = Math.max(W / img.width, H / img.height);
+    g.drawImage(img, (W - img.width * s) / 2, (H - img.height * s) / 2, img.width * s, img.height * s);
+    g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(0, 0, W, H);
+  } else { g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, 0, 60, H); }
+  g.fillStyle = '#F6F1E6'; g.textBaseline = 'top'; g.font = '100px Gowun, serif';
+  const lines = []; let line = '', y = 200;
+  for (const word of (book.title || '제목 없는 책').split(' ')) {
+    const joined = line ? line + ' ' + word : word;
+    if (g.measureText(joined).width <= 920) { line = joined; continue; }
+    if (line) lines.push(line);
+    line = '';
+    for (const ch of word) { if (g.measureText(line + ch).width > 920) { lines.push(line); line = ''; } line += ch; }
+  }
+  lines.push(line);
+  for (const l of lines.slice(0, 9)) { g.fillText(l, 140, y); y += 150; }
+  g.font = '44px Gowun, serif'; g.fillText(book.subtitle || '', 140, H - 220, 920);
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+}
+
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
+async function makeEpub(book, chapters, getMedia) {
+  const used = new Map();
+  let missing = 0;
+  const need = async (id) => {
+    if (used.has(id)) return used.get(id);
+    const m = await getMedia(id);
+    if (!m) { missing++; used.set(id, null); return null; }
+    const r = { id: 'm' + used.size, href: 'media/' + id + '.' + (EXT[m.blob.type] || 'bin'), type: m.blob.type || 'application/octet-stream', blob: m.blob };
+    used.set(id, r); return r;
+  };
+  const page = (title, body) => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="ko" xml:lang="ko"><head><title>${esc(title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body>${body}</body></html>`;
+  const strip = (s) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+  const files = [];
+  for (let i = 0; i < chapters.length; i++) {
+    const ch = chapters[i], title = strip(ch.title || '제목 없는 편');
+    const d = new DOMParser().parseFromString(cleanHtml(ch.html), 'text/html');
+    for (const f of [...d.querySelectorAll('figure')]) {
+      const m = await need(f.dataset.media), cap = f.querySelector('figcaption'), text = cap ? cap.textContent : '';
+      if (!m) { f.remove(); continue; }
+      const video = f.dataset.kind === 'video';
+      f.removeAttribute('data-media'); f.removeAttribute('data-kind');
+      const el = d.createElement(video ? 'video' : 'img');
+      el.setAttribute('src', m.href);
+      if (video) { el.setAttribute('controls', 'controls'); el.textContent = '이 앱에서는 영상을 볼 수 없어요.'; } else el.setAttribute('alt', text);
+      f.prepend(el);
+      if (cap && !text) cap.remove();
+    }
+    const ser = new XMLSerializer();
+    const body = strip([...d.body.childNodes].map((n) => ser.serializeToString(n)).join(''));
+    const banner = ch.banner ? await need(ch.banner) : null;
+    files.push({ id: 'c' + (i + 1), href: `c${i + 1}.xhtml`, title, data: page(title, (banner ? `<div class="banner"><img src="${banner.href}" alt=""/></div>` : '') + `<h1>${esc(title)}</h1>` + body) });
+  }
+  const photo = book.cover ? await getMedia(book.cover) : null;
+  const cover = await drawCover(book, photo && photo.blob);
+  const media = [...used.values()].filter(Boolean);
+  const nav = page('차례', `<nav epub:type="toc" id="toc"><h1>차례</h1><ol>${files.map((f) => `<li><a href="${f.href}">${esc(f.title)}</a></li>`).join('')}</ol></nav>`);
+  const opf = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bid" xml:lang="ko"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bid">urn:uuid:${esc(book.id)}</dc:identifier><dc:title>${esc(strip(book.title || '제목 없는 책'))}</dc:title><dc:language>ko</dc:language>${book.author ? `<dc:creator>${esc(strip(book.author))}</dc:creator>` : ''}<meta property="dcterms:modified">${new Date().toISOString().slice(0, 19)}Z</meta><meta name="cover" content="cover-image"/></metadata>
+<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="style.css" media-type="text/css"/><item id="cover-image" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/><item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>${files.map((f) => `<item id="${f.id}" href="${f.href}" media-type="application/xhtml+xml"/>`).join('')}${media.map((m) => `<item id="${m.id}" href="${m.href}" media-type="${m.type}"/>`).join('')}</manifest>
+<spine><itemref idref="cover"/><itemref idref="nav"/>${files.map((f) => `<itemref idref="${f.id}"/>`).join('')}</spine></package>`;
+  const css = 'body{font-family:serif;line-height:1.9;margin:5%}h1{font-weight:normal;line-height:1.4;margin:1.5em 0 1em}h2{font-weight:normal;margin:2em 0 .8em}p{margin:0 0 1.2em}blockquote{margin:1.5em}hr{width:30%;margin:2.5em auto;border:0;border-top:1px solid #888}figure{margin:1.5em 0;text-align:center}img,video{max-width:100%}figcaption{font-size:.85em}.banner img{width:100%}';
+  const blob = await makeZip([
+    { name: 'mimetype', data: 'application/epub+zip' },
+    { name: 'META-INF/container.xml', data: '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>' },
+    { name: 'OEBPS/content.opf', data: opf }, { name: 'OEBPS/nav.xhtml', data: nav }, { name: 'OEBPS/style.css', data: css },
+    { name: 'OEBPS/cover.jpg', data: cover }, { name: 'OEBPS/cover.xhtml', data: page(book.title || '표지', '<div class="banner"><img src="cover.jpg" alt="표지"/></div>') },
+    ...files.map((f) => ({ name: 'OEBPS/' + f.href, data: f.data })),
+    ...media.map((m) => ({ name: 'OEBPS/' + m.href, data: m.blob }))
+  ], 'application/epub+zip');
+  return { blob, missing };
+}

@@ -10,7 +10,7 @@ const ICON = {
 };
 const COLORS = [['#5E1526', '와인'], ['#1F3B2F', '진초록'], ['#1B1816', '블랙'], ['#7A6A45', '황동'], ['#22324A', '남색'], ['#4A2A3F', '자두'], ['#6B3A22', '밤색'], ['#4B5148', '이끼']];
 const parseDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-const first = (m) => m.text.trim() || (m.songs || []).map((s) => '♪ ' + s.title).join(', ') || (m.media?.length ? '사진·영상' : '빈 메모');
+const first = (m) => m.title?.trim() || m.text.trim() || (m.songs || []).map((s) => '♪ ' + s.title).join(', ') || (m.media?.length ? '사진·영상' : '빈 메모');
 
 /* ---------- 알림과 아래에서 올라오는 창 ---------- */
 let toastTimer;
@@ -59,7 +59,7 @@ async function hand(blob, name, title, note) {
 const fileName = (s) => (s || '책').replace(/[\\/:*?"<>|#&']/g, '').trim().slice(0, 40) || '책';
 
 /* ---------- 화면 이동 ---------- */
-let route = [], ed = null, query = '';
+let route = [], ed = null, query = '', tag = '';
 const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
 const swap = (h) => history.replaceState(null, '', h);
 const SCREENS = {};
@@ -101,23 +101,27 @@ function backupNotice() {
 function memoRow(m, still) {
   const d = parseDate(m.date);
   return `<div class="row" data-id="${m.id}"><div class="when">${d.getDate()}<small>${DOW[d.getDay()]}</small></div>
-    <a class="body" href="#/memo/${m.id}"><span class="clip">${esc(first(m))}</span>
-    ${m.songs?.length && m.text.trim() ? `<span class="meta">${m.songs.map((s) => `<span>♪ ${esc(s.title)}</span>`).join('')}</span>` : ''}
+    <a class="body" href="#/memo/${m.id}">${m.title?.trim() ? `<span class="mt">${esc(m.title)}</span>${m.text.trim() ? `<span class="clip soft">${esc(m.text.trim())}</span>` : ''}` : `<span class="clip">${esc(first(m))}</span>`}
+    ${m.keywords?.length ? `<span class="meta rose">${m.keywords.map((k) => `<span>#${esc(k)}</span>`).join('')}</span>` : ''}
+    ${m.songs?.length && (m.text.trim() || m.title?.trim()) ? `<span class="meta">${m.songs.map((s) => `<span>♪ ${esc(s.title)}</span>`).join('')}</span>` : ''}
     ${m.media?.length ? `<span class="thumbs">${m.media.slice(0, 4).map((x) => mediaTag(x, 'muted')).join('')}</span>` : ''}</a>
     ${still ? '' : `<div class="acts"><button data-act="memo-menu" aria-label="메모 메뉴">${ICON.more}</button><button class="grip" aria-label="끌어서 순서 바꾸기. 위아래 화살표 키로도 옮길 수 있어">${ICON.grip}</button></div>`}</div>`;
 }
 function memoList() {
   const q = query.trim().toLowerCase(), all = Store.memos();
-  if (q) {
-    const hit = all.filter((m) => (m.text + ' ' + (m.songs || []).map((s) => s.title + ' ' + s.artist).join(' ')).toLowerCase().includes(q));
-    const ch = Store.all('chapter').filter((c) => (c.title + ' ' + htmlText(c.html)).toLowerCase().includes(q));
+  if (q || tag) {
+    const fit = (i, more) => (!tag || (i.keywords || []).includes(tag)) && ((i.title || '') + ' ' + (i.keywords || []).join(' ') + ' ' + more).toLowerCase().includes(q);
+    const hit = all.filter((m) => fit(m, m.text + ' ' + (m.songs || []).map((s) => s.title + ' ' + s.artist).join(' ')));
+    const ch = Store.all('chapter').filter((c) => fit(c, htmlText(c.html)));
     return hit.map((m) => memoRow(m, true)).join('') + (ch.length ? '<div class="month">책에서 찾은 글</div>' + ch.map((c) => `<div class="row"><a class="body" href="#/write/${c.id}">${esc(c.title || '제목 없는 편')}<span class="meta">${esc(Store.get(c.bookId)?.title || '제목 없는 책')}</span></a></div>`).join('') : '') || '<div class="empty">찾은 글이 없어</div>';
   }
   return all.length ? all.map((m, i) => { const k = m.date.slice(0, 7), p = all[i - 1]?.date.slice(0, 7); return (i && k !== p ? `<div class="month">${k.replace('-', '년 ').replace(/ 0?/, ' ')}월</div>` : '') + memoRow(m); }).join('') : '<div class="empty">첫 줄을 써볼까?</div>';
 }
+const kwBar = (on) => { const l = Store.keywords(); return l.length ? `<div class="chips scroll" role="group" aria-label="키워드로 모아 보기">${l.map((k) => `<button type="button" class="chip ${k === on ? 'on' : ''}" data-act="tag" data-k="${esc(k)}" aria-pressed="${k === on}">#${esc(k)}</button>`).join('')}</div>` : ''; };
 SCREENS.memos = async () => {
+  if (tag && !Store.keywords().includes(tag)) tag = '';
   view.innerHTML = `<div class="head"><h1>메모장</h1></div><div id="notice">${backupNotice()}</div>
-    <input class="search" type="search" id="q" aria-label="글 검색" placeholder="글이나 노래 찾기" value="${esc(query)}"><div id="list">${memoList()}</div>
+    <input class="search" type="search" id="q" aria-label="글 검색" placeholder="글이나 노래 찾기" value="${esc(query)}">${kwBar(tag)}<div id="list">${memoList()}</div>
     <div class="dock"><div><a class="btn wine big" href="#/memo/new">오늘 한 줄 쓰기</a></div></div>`;
   $('#q').oninput = (e) => { query = e.target.value; $('#list').innerHTML = memoList(); hydrate($('#list')); };
   sortable($('#list'), () => Store.memos(), true);
@@ -167,8 +171,8 @@ class Draft {
       if (!this.dirty) return;
       this.dirty = false; Object.assign(this.item, this.read());
       if (!this.saved && this.blank(this.item)) return;
-      try { this.item = { ...await Store.put(this.item) }; } catch (e) { this.dirty = true; const s = $('#status'); if (s) s.textContent = '저장 안 됨'; throw e; }
-      if (!this.saved) { this.saved = true; if (route[0] === 'memo' && route[1] === 'new') { route = ['memo', this.item.id]; swap('#/memo/' + this.item.id); } }
+      try { this.item.updated = (await Store.put({ ...this.item })).updated; } catch (e) { this.dirty = true; const s = $('#status'); if (s) s.textContent = '저장 안 됨'; throw e; }
+      if (!this.saved) { this.saved = true; if (route[0] === 'memo' && route[1] === 'new') { if (location.hash.startsWith('#/memo/new')) { route = ['memo', this.item.id]; swap('#/memo/' + this.item.id); } } }
       const s = $('#status'); if (s && !this.dirty) s.textContent = '저장됨';
     });
     const p = this.chain; this.chain = p.catch(() => {}); return p;
@@ -182,25 +186,35 @@ SCREENS.memo = async (id, where) => {
   let m = Store.get(id), saved = !!m;
   if (!m) {
     if (id !== 'new') { swap('#/memos'); route = []; return SCREENS.memos().then(() => { document.body.className = 'tabs'; $('#tabs').hidden = false; }); }
-    m = Store.make('memo', { date: localDate(), text: '', songs: [], media: [] });
+    m = Store.make('memo', { date: localDate(), title: '', keywords: [], html: '', text: '', songs: [], media: [] });
     const all = Store.memos(), [how, x] = (where || '').split('_');
     if (how === 'day') { m.date = x; const i = all.findIndex((a) => a.date <= x); m.order = await Store.slot(all, i < 0 ? all.length : i, true); }
     else if (how === 'over' || how === 'under') { const i = all.findIndex((a) => a.id === x); if (i >= 0) { m.date = all[i].date; m.order = await Store.slot(all, how === 'over' ? i : i + 1, true); } }
     else m.order = await Store.slot(all, 0, true);
   }
-  m = { songs: [], media: [], ...m };
+  m = { title: '', keywords: [], songs: [], media: [], ...m, html: m.html ?? linesHtml(m.text) };
   view.innerHTML = `<div class="top"><a class="icon" href="#/memos" aria-label="메모장으로 돌아가기">${ICON.back}</a><span id="status" class="soft small">${saved ? '저장됨' : ''}</span><a class="end" href="#/memos">완료</a></div>
     <div class="date"><b id="dd"></b><span id="dt" class="soft"></span><input type="date" id="date" aria-label="날짜 바꾸기" value="${m.date}" required></div>
-    <textarea id="memo-text" aria-label="메모" placeholder="오늘은">${esc(m.text)}</textarea><div id="songs"></div><div id="media"></div>
-    <div class="tools"><div><span style="display:flex"><button class="icon" data-act="memo-photo" aria-label="사진 넣기">${ICON.photo}</button><button class="icon" data-act="memo-video" aria-label="영상 넣기">${ICON.video}</button><button class="icon" data-act="memo-song" aria-label="노래 넣기">${ICON.song}</button><button class="icon soft" data-act="memo-del" aria-label="메모 삭제">${ICON.trash}</button></span><button class="btn green" data-act="memo-long">장편으로 잇기</button></div></div>`;
-  const ta = $('#memo-text'), date = $('#date');
-  ed = new Draft(m, saved, () => ({ text: ta.value, date: date.value || ed.item.date }), (x) => !x.text.trim() && !x.songs.length && !x.media.length);
+    <textarea class="title small-title" id="mt" rows="1" maxlength="200" aria-label="제목" placeholder="제목 (안 써도 돼)">${esc(m.title)}</textarea><div class="kw" id="kw"></div>
+    <div class="prose write" id="memo-text" contenteditable="true" role="textbox" aria-multiline="true" aria-label="메모" style="--ph:'오늘은'">${cleanHtml(m.html) || '<p><br></p>'}</div><div id="songs"></div><div id="media"></div>
+    <div class="tools">${fmtPanel()}<div class="trow"><span style="display:flex"><button class="icon aa" data-act="fmt" aria-label="글씨 꾸미기" aria-expanded="false">Aa</button><button class="icon" data-act="memo-photo" aria-label="사진 넣기">${ICON.photo}</button><button class="icon" data-act="memo-video" aria-label="영상 넣기">${ICON.video}</button><button class="icon" data-act="memo-song" aria-label="노래 넣기">${ICON.song}</button><button class="icon soft" data-act="memo-del" aria-label="메모 삭제">${ICON.trash}</button></span><button class="btn green" data-act="memo-long">장편으로</button></div></div>`;
+  const ta = $('#memo-text'), date = $('#date'), mt = $('#mt');
+  ed = new Draft(m, saved, () => { const html = cleanHtml(ta.innerHTML); return { title: mt.value.trim(), html, text: htmlText(html), date: date.value || ed.item.date }; }, (x) => !x.title && !x.text.trim() && !x.songs.length && !x.media.length && !x.keywords.length);
   const showDate = () => { const d = parseDate(date.value || ed.item.date); $('#dd').textContent = d.getDate(); $('#dt').innerHTML = `${d.getFullYear()}년 ${d.getMonth() + 1}월<br>${DOW[d.getDay()]}요일`; };
-  showDate(); grow(ta); drawMemoParts();
-  ta.oninput = () => { grow(ta); ed.touch(); };
+  showDate(); drawMemoParts();
+  attach(ta, mt);
   date.onchange = () => { showDate(); ed.touch(); };
-  if (!saved) ta.focus();
+  if (!saved) { ta.focus(); caret(ta.firstElementChild); }
 };
+/* 제목, 키워드, 본문 꾸미기를 화면에 연결한다. */
+function attach(body, title) {
+  const r = rich(body, () => ed.touch());
+  grow(title); title.oninput = () => { title.value = title.value.replace(/\n/g, ''); grow(title); ed.touch(); };
+  title.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); body.focus(); } };
+  keywordBox($('#kw'), () => ed.item.keywords || [], (l) => { ed.item.keywords = l; ed.touch(); }, () => Store.keywords());
+  const p = $('#fmt'); holdFocus($('.tools')); p.onclick = (e) => { const b = e.target.closest('[data-f]'); if (b) guard(() => r.fmt(b.dataset.f)); };
+  ed.rich = r; return r;
+}
 function drawMemoParts() {
   $('#songs').innerHTML = ed.item.songs.map((s, i) => `<button class="song" data-act="song-edit" data-i="${i}">${ICON.song}<span>${esc(s.title)}${s.artist ? `<small>${esc(s.artist)}</small>` : ''}</span></button>`).join('');
   $('#media').innerHTML = ed.item.media.map((x, i) => `<figure>${mediaTag(x, x.kind === 'video' ? 'controls' : '')}<button class="ctl" data-act="memo-media" data-i="${i}" aria-label="사진·영상 메뉴">${ICON.more}</button></figure>`).join('');
@@ -221,10 +235,11 @@ async function addFiles(accept, multiple, fn) {
   await fn(out); $('#toast').replaceChildren();
 }
 const swapAt = (a, i, j) => { a = a.slice(); [a[i], a[j]] = [a[j], a[i]]; return a; };
-const memoHtml = (m) => textToHtml(m.text) + (m.songs || []).map((s) => `<p>♪ ${esc(s.title)}${s.artist ? ', ' + esc(s.artist) : ''}</p>`).join('') + (m.media || []).map((x) => `<figure data-media="${x.id}" data-kind="${x.kind}"><figcaption></figcaption></figure>`).join('');
+const memoHtml = (m) => (m.text.trim() ? cleanHtml(m.html ?? linesHtml(m.text)) : '') + (m.songs || []).map((s) => `<p>♪ ${esc(s.title)}${s.artist ? ', ' + esc(s.artist) : ''}</p>`).join('') + (m.media || []).map((x) => `<figure data-media="${x.id}" data-kind="${x.kind}"><figcaption></figcaption></figure>`).join('');
+const fromMemo = (m) => ({ title: (m.title || '').trim(), keywords: m.keywords || [], html: memoHtml(m) });
 async function addChapter(bookId, more, index) {
   const list = Store.chapters(bookId);
-  return Store.put(Store.make('chapter', { bookId, title: '', html: '', banner: '', ...more, order: await Store.slot(list, index ?? list.length, false) }));
+  return Store.put(Store.make('chapter', { bookId, title: '', keywords: [], html: '', banner: '', ...more, order: await Store.slot(list, index ?? list.length, false) }));
 }
 const newBook = async () => Store.put(Store.make('book', { title: '', subtitle: '', author: '', color: '#5E1526', cover: '', order: await Store.slot(Store.books(), 0, true) }));
 async function removeItem(id, after) { await Store.remove(id); await after?.(); toast('휴지통으로 옮겼어', '되돌리기', () => guard(async () => { await Store.restore(id); await render(); })); }
@@ -265,13 +280,15 @@ async function setBook(more) { await ed.flush(); Object.assign(ed.item, more); e
 function memoPicker(bookId, index) {
   const all = Store.memos();
   if (!all.length) return toast('가져올 메모가 아직 없어');
-  sheet(`<h2>메모에서 가져오기</h2><p class="soft small">메모장에도 그대로 남아.</p><form><div style="max-height:45dvh;overflow:auto;margin-bottom:14px">${all.map((m) => `<label class="opt"><input type="checkbox" name="m" value="${m.id}"><span class="clip1"><span class="rose">${m.date.slice(5).replace('-', '.')}</span> ${esc(first(m))}</span></label>`).join('')}</div>
+  sheet(`<h2>메모에서 가져오기</h2><p class="soft small">메모장에도 그대로 남아.</p><form>${Store.keywords().length ? `<div class="chips scroll" role="group" aria-label="키워드로 모아 보기">${Store.keywords().map((k) => `<button type="button" class="chip" data-do="tag" data-k="${esc(k)}" aria-pressed="false">#${esc(k)}</button>`).join('')}</div>` : ''}<button type="button" class="text" data-do="all">보이는 메모 모두 고르기</button><div style="max-height:45dvh;overflow:auto;margin-bottom:14px">${all.map((m) => `<label class="opt" data-k="${esc(JSON.stringify(m.keywords || []))}"><input type="checkbox" name="m" value="${m.id}"><span class="clip1"><span class="rose">${m.date.slice(5).replace('-', '.')}</span> ${esc(first(m))}</span></label>`).join('')}</div>
     <div class="stack"><button class="btn wine" type="button" data-do="join">한 편으로 묶기</button><button class="btn green" type="button" data-do="each">메모마다 한 편씩</button><button class="btn" type="button" data-do="close">닫기</button></div></form>`, (() => {
     const chosen = () => { const s = new Set($$('input:checked', sheetEl).map((i) => i.value)); const l = all.filter((m) => s.has(m.id)).sort((a, b) => a.date.localeCompare(b.date) || a.created - b.created); if (!l.length) toast('메모를 먼저 골라줘'); return l; };
     const at = index ?? Store.chapters(bookId).length;
     return {
-      join: async () => { const l = chosen(); if (!l.length) return; closeSheet(); await ed?.flush(); const c = await addChapter(bookId, { html: l.map(memoHtml).join('<hr>') }, at); go('#/write/' + c.id); },
-      each: async () => { const l = chosen(); if (!l.length) return; closeSheet(); await ed?.flush(); for (let i = 0; i < l.length; i++) { const d = parseDate(l[i].date); await addChapter(bookId, { title: `${d.getMonth() + 1}월 ${d.getDate()}일`, html: memoHtml(l[i]) }, at + i); } await render(); }
+      tag: (b) => { const on = b.getAttribute('aria-pressed') !== 'true'; $$('.chip', sheetEl).forEach((x) => { x.setAttribute('aria-pressed', on && x === b); x.classList.toggle('on', on && x === b); }); $$('label.opt', sheetEl).forEach((l) => { l.hidden = on && !JSON.parse(l.dataset.k).includes(b.dataset.k); if (l.hidden) $('input', l).checked = false; }); },
+      all: () => { const l = $$('label.opt:not([hidden]) input', sheetEl), on = l.some((i) => !i.checked); l.forEach((i) => { i.checked = on; }); },
+      join: async () => { const l = chosen(); if (!l.length) return; closeSheet(); await ed?.flush(); const c = await addChapter(bookId, l.length === 1 ? fromMemo(l[0]) : { html: l.map((m) => (m.title?.trim() ? `<h2>${esc(m.title)}</h2>` : '') + memoHtml(m)).join('<hr>'), keywords: [...new Set(l.flatMap((m) => m.keywords || []))].slice(0, 20) }, at); go('#/write/' + c.id); },
+      each: async () => { const l = chosen(); if (!l.length) return; closeSheet(); await ed?.flush(); for (let i = 0; i < l.length; i++) { const d = parseDate(l[i].date); await addChapter(bookId, { ...fromMemo(l[i]), title: l[i].title?.trim() || `${d.getMonth() + 1}월 ${d.getDate()}일` }, at + i); } await render(); }
     };
   })());
 }
@@ -282,49 +299,23 @@ SCREENS.write = async (id) => {
   const b = Store.get(c.bookId);
   view.innerHTML = `<nav class="side" aria-label="차례"><a href="#/book/${c.bookId}">${esc(b?.title || '제목 없는 책')}</a>${Store.chapters(c.bookId).map((x, i) => `<a href="#/write/${x.id}" ${x.id === id ? 'aria-current="page"' : ''}><b>${i + 1}</b>${esc(x.title || '제목 없는 편')}</a>`).join('')}</nav>
     <div class="top"><a class="icon" href="#/book/${c.bookId}" aria-label="차례로 돌아가기">${ICON.back}</a><span id="status" class="soft small">저장됨</span><a class="end" href="#/read/${c.bookId}/${c.id}">미리 보기</a></div>
-    <div class="bar" role="toolbar" aria-label="글 꾸미기">${[['h2', '소제목'], ['bold', '굵게'], ['quote', '인용'], ['line', '구분선'], ['photo', '사진'], ['video', '영상'], ['banner', '배경 사진']].map(([k, l]) => `<button data-fmt="${k}" ${k === 'bold' ? 'style="font-weight:700"' : ''}>${l}</button>`).join('')}</div>
+    <div class="bar" role="toolbar" aria-label="글 꾸미기">${[['fmt', '글씨 꾸미기'], ['h2', '소제목'], ['quote', '인용'], ['line', '구분선'], ['photo', '사진'], ['video', '영상'], ['banner', '배경 사진']].map(([k, l]) => `<button data-fmt="${k}">${l}</button>`).join('')}</div>
     ${c.banner ? `<div class="banner" data-bg="${c.banner}"><button class="btn" data-act="banner-menu">배경 바꾸기</button></div>` : ''}
-    <textarea class="title" id="ct" rows="1" maxlength="200" aria-label="제목" placeholder="제목">${esc(c.title)}</textarea><div class="prose write" id="body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="본문">${cleanHtml(c.html) || '<p><br></p>'}</div>`;
+    <textarea class="title" id="ct" rows="1" maxlength="200" aria-label="제목" placeholder="제목">${esc(c.title)}</textarea><div class="kw" id="kw"></div><div class="prose write" id="body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="본문" style="--ph:'여기에 이어서 써'">${cleanHtml(c.html) || '<p><br></p>'}</div><div class="tools only" hidden>${fmtPanel()}</div>`;
   const body = $('#body'), t = $('#ct');
-  const blank = () => body.classList.toggle('blank', body.children.length <= 1 && !body.textContent.trim() && !$('figure,hr', body));
-  ed = new Draft({ ...c }, true, () => ({ title: t.value.trim(), html: cleanHtml(body.innerHTML) }), () => false);
-  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* 지원 안 함 */ }
-  $$('figure', body).forEach(dress); grow(t); blank();
-  const changed = () => { if (!body.firstElementChild) body.innerHTML = '<p><br></p>'; blank(); ed.touch(); };
-  body.addEventListener('input', changed);
-  t.oninput = () => { t.value = t.value.replace(/\n/g, ''); grow(t); ed.touch(); };
-  t.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); body.focus(); } };
-  body.addEventListener('paste', (e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
-  body.addEventListener('drop', (e) => e.preventDefault());
-  body.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
-    if (e.target.closest?.('figcaption') || getSelection().anchorNode?.parentElement?.closest('figcaption')) { e.preventDefault(); return; }
-    const k = here(body), s = getSelection(); if (!k || !['BLOCKQUOTE', 'H2'].includes(k.nodeName)) return;
-    const r = document.createRange(); r.selectNodeContents(k); r.setStart(s.focusNode, s.focusOffset);
-    if (r.toString()) return;
-    e.preventDefault(); const p = para(); k.after(p); caret(p); changed();
-  });
-  let range = null;
-  const keep = () => { const s = getSelection(); if (s.rangeCount && body.contains(s.anchorNode)) range = s.getRangeAt(0).cloneRange(); };
-  const onsel = () => { if (!body.isConnected) document.removeEventListener('selectionchange', onsel); else keep(); };
-  document.addEventListener('selectionchange', onsel);
-  const back = () => { body.focus(); if (range && body.contains(range.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(range); } else caret(body.lastElementChild, true); };
-  const insert = (nodes) => { back(); let at = here(body) || body.lastElementChild; const empty = at.nodeName === 'P' && !at.textContent.trim() && !at.querySelector('img'); for (const n of nodes) { at.after(n); at = n; } if (empty) { let x = nodes[0].previousElementSibling; x.remove(); } let p = at.nextElementSibling; if (!p || p.nodeName !== 'P' || p.textContent.trim()) { p = para(); at.after(p); } caret(p); changed(); };
-  const bar = $('.bar'); bar.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') e.preventDefault(); }); bar.addEventListener('mousedown', (e) => e.preventDefault());
+  ed = new Draft({ keywords: [], ...c }, true, () => ({ title: t.value.trim(), html: cleanHtml(body.innerHTML) }), () => false);
+  $$('figure', body).forEach(dress);
+  const r = attach(body, t);
+  const bar = $('.bar'); holdFocus(bar);
   bar.addEventListener('click', (e) => guard(async () => {
     const k = e.target.dataset.fmt; if (!k) return;
-    if (k === 'photo' || k === 'video') return addFiles(k + '/*', k === 'photo', async (l) => { const f = l.map((m) => { const x = document.createElement('figure'); x.dataset.media = m.id; x.dataset.kind = m.kind; x.append(document.createElement('figcaption')); dress(x); return x; }); insert(f); await ed.flush(); });
+    if (k === 'fmt') return ACT.fmt(e.target);
+    if (k === 'photo' || k === 'video') return addFiles(k + '/*', k === 'photo', async (l) => { const f = l.map((m) => { const x = document.createElement('figure'); x.dataset.media = m.id; x.dataset.kind = m.kind; x.append(document.createElement('figcaption')); dress(x); return x; }); r.insert(f); await ed.flush(); });
     if (k === 'banner') return addFiles('image/*', false, async ([m]) => { await ed.flush(); ed.item.banner = m.id; ed.touch(); await render(); });
-    if (k === 'line') return insert([document.createElement('hr')]);
-    back();
-    if (k === 'bold') document.execCommand('bold');
-    else { const tag = k === 'h2' ? 'H2' : 'BLOCKQUOTE', b0 = here(body); if (b0?.nodeName === 'FIGURE' || b0?.nodeName === 'HR') return; const n = document.createElement(b0?.nodeName === tag ? 'p' : tag); if (b0) { const s = getSelection(), [fn, fo] = [s.focusNode, s.focusOffset]; n.append(...b0.childNodes); if (!n.hasChildNodes()) n.append(document.createElement('br')); b0.replaceWith(n); try { s.collapse(fn === b0 ? n : fn, fn === b0 ? 0 : fo); } catch (x) { caret(n); } } }
-    changed();
+    if (k === 'line') return r.insert([document.createElement('hr')]);
+    r.fmt(k);
   }));
 };
-const para = () => { const p = document.createElement('p'); p.append(document.createElement('br')); return p; };
-const here = (body) => { let n = getSelection().anchorNode; if (!n || !body.contains(n)) return null; if (n === body) return body.children[Math.min(getSelection().anchorOffset, body.children.length - 1)]; while (n.parentNode !== body) n = n.parentNode; return n.nodeType === 1 ? n : null; };
-const caret = (n, end) => { const r = document.createRange(); r.selectNodeContents(n); r.collapse(!end); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
 function dress(f) {
   f.contentEditable = 'false'; const cap = $('figcaption', f); cap.contentEditable = 'true';
   const m = document.createElement(f.dataset.kind === 'video' ? 'video' : 'img'); m.dataset.src = f.dataset.media;
@@ -418,6 +409,8 @@ const ACT = {
     const id = rowId(b), l = Store.memos(), i = l.findIndex((m) => m.id === id), mv = async (k) => { await Store.moveTo(l, id, k, true); await render(); };
     menu(first(l[i]).slice(0, 30), [['over', '이 위에 끼워 넣기'], ['under', '이 아래에 끼워 넣기'], i > 0 && ['up', '위로 옮기기'], i < l.length - 1 && ['down', '아래로 옮기기'], ['long', '장편으로 잇기'], ['del', '삭제', 'danger']], { over: () => go('#/memo/new/over_' + id), under: () => go('#/memo/new/under_' + id), up: () => mv(i - 1), down: () => mv(i + 1), long: () => toLong(l[i]), del: () => removeItem(id, render) });
   },
+  fmt(b) { const p = $('#fmt'), open = p.hidden; p.hidden = !open; const o = p.closest('.only'); if (o) o.hidden = !open; b.setAttribute('aria-expanded', open); b.classList.toggle('on', open); document.body.classList.toggle('fmt', open); if (open) ed.rich.mark(); },
+  tag(b) { tag = tag === b.dataset.k ? '' : b.dataset.k; return render(); },
   'memo-photo': () => addFiles('image/*', true, (l) => memoParts((m) => { m.media = [...m.media, ...l]; })),
   'memo-video': () => addFiles('video/*', false, (l) => memoParts((m) => { m.media = [...m.media, ...l]; })),
   'memo-song': () => songSheet(), 'song-edit': (b) => songSheet(Number(b.dataset.i)),
@@ -452,7 +445,7 @@ const ACT = {
   purge() { sheet('<h2>휴지통을 비울까?</h2><p class="soft">비우면 이 앱에서 되살릴 수 없어.</p><div class="stack"><button class="btn wine" data-do="y">비우기</button><button class="btn" data-do="close">닫기</button></div>', { y: async () => { closeSheet(); await Store.purge(); await render(); } }); }
 };
 function toLong(m) {
-  const put = async (bid) => { const c = await addChapter(bid, { html: memoHtml(m) }); go('#/write/' + c.id); };
+  const put = async (bid) => { const c = await addChapter(bid, fromMemo(m)); go('#/write/' + c.id); };
   sheet(`<h2>어느 책에 이어 쓸까?</h2><p class="soft small">메모는 메모장에도 그대로 남아.</p>${Store.books().map((b) => `<button class="opt" data-do="b" data-id="${b.id}">${esc(b.title || '제목 없는 책')}</button>`).join('')}<button class="opt rose" data-do="n">새 책 만들기</button><button class="opt soft" data-do="close">닫기</button>`, { b: async (x) => { const { id } = x.dataset; closeSheet(); await put(id); }, n: async () => { closeSheet(); await put((await newBook()).id); } });
 }
 document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-act]'); if (b && !b.disabled) guard(() => ACT[b.dataset.act](b)); });
@@ -488,5 +481,5 @@ if (window.visualViewport) { const f = () => { const k = Math.max(0, innerHeight
   if (back?.error) toast(back.error); else if (back?.purpose === 'unlock') codeSheet(true); else if (back) Sync.run().then((ok) => toast(ok ? '백업했어' : Sync.error));
   if (!back) autoSync(1500);
   navigator.storage?.persist?.().catch(() => {});
-  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
+  if ('serviceWorker' in navigator && isSecureContext) { const had = navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('새 버전을 받았어', '새로고침', async () => { await ed?.flush(); location.reload(); }); }); navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch((e) => console.error(e)); }
 })();

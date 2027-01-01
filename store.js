@@ -132,6 +132,7 @@ const Store = {
     if (ok.length) await this.put(...ok);
     return ok.length;
   },
+  keywords() { const n = new Map(); for (const i of [...this.all('memo'), ...this.all('chapter')]) for (const k of i.keywords || []) n.set(k, (n.get(k) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map((x) => x[0]); },
   snapshot() { return { app: 'diary', version: 1, saved: new Date().toISOString(), items: [...this.items.values()] }; },
 
   async exportZip() {
@@ -159,10 +160,12 @@ function safeItem(r) {
   const n = (x) => Number.isFinite(x) ? x : 0, s = (x) => typeof x === 'string' ? x : '', list = (x) => Array.isArray(x) ? x : [];
   const i = { id: r.id, type: r.type, created: n(r.created), updated: n(r.updated), order: n(r.order), deleted: n(r.deleted) };
   if (r.purged) return { ...i, purged: true };
-  if (r.type === 'memo') return { ...i, date: /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : '2027-01-01', text: s(r.text),
+  const keywords = list(r.keywords).filter((k) => typeof k === 'string' && k.trim()).map((k) => k.trim().slice(0, 40)).slice(0, 20);
+  const html = r.type === 'memo' ? cleanHtml(typeof r.html === 'string' ? r.html : linesHtml(s(r.text))) : '';
+  if (r.type === 'memo') return { ...i, title: s(r.title), keywords, html, date: /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : '2027-01-01', text: typeof r.html === 'string' ? htmlText(html) : s(r.text),
     songs: list(r.songs).filter((x) => x && s(x.title)).map((x) => ({ title: s(x.title), artist: s(x.artist) })),
     media: list(r.media).filter((m) => m && isId(m.id)).map((m) => ({ id: m.id, kind: m.kind === 'video' ? 'video' : 'image' })) };
   if (r.type === 'book') return { ...i, title: s(r.title), subtitle: s(r.subtitle), author: s(r.author), color: /^#[0-9a-fA-F]{6}$/.test(r.color) ? r.color : '#5E1526', cover: isId(r.cover) ? r.cover : '' };
   if (!isId(r.bookId)) return null;
-  return { ...i, bookId: r.bookId, title: s(r.title), html: cleanHtml(s(r.html)), banner: isId(r.banner) ? r.banner : '' };
+  return { ...i, bookId: r.bookId, title: s(r.title), keywords, html: cleanHtml(s(r.html)), banner: isId(r.banner) ? r.banner : '' };
 }

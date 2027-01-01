@@ -63,53 +63,84 @@ async function readZip(file) {
   return out;
 }
 
+/* 글 꾸미기 이름표. hl 형광펜, cl 글씨색, sz 크기, ff 글씨체 */
+const HL = { y: '#f4c850', p: '#e88aa0', g: '#7fb58f', b: '#7fa8d8' }, CL = { r: '#e39aa6', g: '#8fc1a0', o: '#d9c79a', s: '#ada394' }, CL0 = '#010203';
+const SZ = { s: '2', l: '5', x: '6' }, FF = { g: 'dx-gothic', h: 'dx-hand' };
+const hex = (c) => { const m = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(c || ''); if (m) return m[4] === '0' ? '' : '#' + m.slice(1, 4).map((x) => Number(x).toString(16).padStart(2, '0')).join(''); return (c || '').toLowerCase(); };
+const keyOf = (map, v) => Object.keys(map).find((k) => map[k] === v) || '';
+function styleOn(n, st) {
+  const t = n.nodeName, o = { ...st }, c = n.style || {};
+  if (t === 'B' || t === 'STRONG') o.b = true; if (t === 'I' || t === 'EM') o.i = true; if (t === 'U') o.u = true; if (t === 'S' || t === 'STRIKE' || t === 'DEL') o.s = true;
+  if (c.fontWeight) o.b = c.fontWeight === 'bold' || Number(c.fontWeight) >= 600;
+  if (c.fontStyle) o.i = c.fontStyle === 'italic';
+  const td = c.textDecorationLine || c.textDecoration || ''; if (/underline/.test(td)) o.u = true; if (/line-through/.test(td)) o.s = true;
+  if (c.backgroundColor) o.hl = keyOf(HL, hex(c.backgroundColor));
+  if (c.color) o.cl = keyOf(CL, hex(c.color));
+  if (t === 'FONT') { if (n.hasAttribute('color')) o.cl = keyOf(CL, hex(n.getAttribute('color'))); if (n.hasAttribute('size')) o.sz = keyOf(SZ, n.getAttribute('size')); if (n.hasAttribute('face')) o.ff = keyOf(FF, n.getAttribute('face').replace(/["']/g, '')); }
+  if (t === 'SPAN') for (const x of n.classList) { const [g, v] = x.split('-'), m = { hl: HL, cl: CL, sz: SZ, ff: FF }[g]; if (m && Object.hasOwn(m, v)) o[g] = v; }
+  return o;
+}
+function styleAt(body, n) { const up = []; for (; n && n !== body; n = n.parentNode) if (n.nodeType === 1) up.unshift(n); return up.reduce((st, x) => styleOn(x, st), {}); }
+
 /* 허용한 태그만 남긴다. 저장, 불러오기, 전자책이 모두 이 함수를 지난다. */
-const KEEP = { P: 'p', DIV: 'p', H1: 'h2', H2: 'h2', H3: 'h2', BLOCKQUOTE: 'blockquote', HR: 'hr', B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', BR: 'br', FIGURE: 'figure', FIGCAPTION: 'figcaption' };
-const BLOCKS = new Set(['p', 'h2', 'blockquote', 'hr', 'figure']);
+const KEEP = { P: 'p', DIV: 'p', H1: 'h2', H2: 'h2', H3: 'h2', BLOCKQUOTE: 'blockquote', HR: 'hr', UL: 'ul', OL: 'ul', FIGURE: 'figure' };
+const INNER = 'p,div,h1,h2,h3,blockquote,hr,figure,ul,ol';
 const SKIP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'BUTTON', 'IMG', 'VIDEO', 'IFRAME', 'OBJECT', 'SVG', 'MATH']);
 const isId = (s) => /^[A-Za-z0-9-]{1,64}$/.test(s || '');
 
 function cleanHtml(html) {
   const src = new DOMParser().parseFromString('<body>' + (html || ''), 'text/html').body;
-  const doc = document.implementation.createHTMLDocument('');
-  const root = doc.createElement('div');
+  const doc = document.implementation.createHTMLDocument(''), root = doc.createElement('div');
   const bad = (n) => n.nodeType === 1 && (SKIP.has(n.nodeName.toUpperCase()) || n.classList.contains('ctl'));
-  const one = (n, to) => {
-    if (n.nodeType === 3) { to.append(n.data); return; }
+  const collect = (n, st, out) => {
+    if (n.nodeType === 3) { const t = n.data.replace(/\u200b/g, ''); if (t) out.push([t, st]); return; }
     if (n.nodeType !== 1 || bad(n)) return;
-    const t = KEEP[n.nodeName];
-    if (t === 'br') to.append(doc.createElement('br'));
-    else if (t === 'strong' || t === 'em') { const x = doc.createElement(t); inline(n, x); to.append(x); }
-    else { if (BLOCKS.has(t) && to.hasChildNodes()) to.append(doc.createElement('br')); inline(n, to); }
+    if (n.nodeName === 'BR') { out.push(['\n', null]); return; }
+    if (KEEP[n.nodeName] && out.length) out.push(['\n', null]);
+    const s2 = styleOn(n, st); for (const c of n.childNodes) collect(c, s2, out);
   };
-  const inline = (from, to) => { for (const n of from.childNodes) one(n, to); };
+  /* 글자마다 실제로 걸린 모양을 계산해서 짧게 다시 쓴다. */
+  const fill = (to, nodes) => {
+    const out = []; for (const n of nodes) collect(n, {}, out);
+    let last = null, lastKey = null;
+    for (const [t, st] of out) {
+      if (!st) { to.append(doc.createElement('br')); lastKey = null; continue; }
+      const cls = ['hl', 'cl', 'sz', 'ff'].filter((g) => st[g]).map((g) => g + '-' + st[g]).join(' '), tags = [st.b && 'strong', st.i && 'em', st.u && 'u', st.s && 's'].filter(Boolean), key = cls + '|' + tags;
+      if (key === lastKey) { last.append(t); last.normalize(); continue; }
+      let n = to;
+      if (cls) { const x = doc.createElement('span'); x.className = cls; n.append(x); n = x; }
+      for (const g of tags) { const x = doc.createElement(g); n.append(x); n = x; }
+      n.append(t); last = n; lastKey = key;
+    }
+    if (!to.hasChildNodes()) to.append(doc.createElement('br'));
+  };
   const block = (from) => {
-    let loose = null;
+    let loose = [];
+    const flush = () => { if (loose.some((n) => n.nodeType === 1 || n.data.trim())) { const p = doc.createElement('p'); fill(p, loose); root.append(p); } loose = []; };
     for (const n of from.childNodes) {
       if ((n.nodeType !== 1 && n.nodeType !== 3) || bad(n)) continue;
       const t = n.nodeType === 1 ? KEEP[n.nodeName] : null;
-      if (t === 'hr') { loose = null; root.append(doc.createElement('hr')); continue; }
+      if (t === 'hr') { flush(); root.append(doc.createElement('hr')); continue; }
       if (t === 'figure') {
-        loose = null;
-        if (!isId(n.dataset.media)) continue;
+        flush(); if (!isId(n.dataset.media)) continue;
         const f = doc.createElement('figure'), c = doc.createElement('figcaption'), cap = n.querySelector('figcaption');
         f.dataset.media = n.dataset.media; f.dataset.kind = n.dataset.kind === 'video' ? 'video' : 'image';
         c.textContent = cap ? cap.textContent.trim() : ''; f.append(c); root.append(f); continue;
       }
-      const nested = n.nodeType === 1 && t !== 'blockquote' && n.querySelector('p,div,h1,h2,h3,blockquote,hr,figure');
-      if (nested) { loose = null; block(n); continue; }
-      if (BLOCKS.has(t)) { loose = null; const x = doc.createElement(t); inline(n, x); root.append(x); continue; }
-      if (n.nodeType === 3 && !loose && !n.data.trim()) continue;
-      if (!loose) { loose = doc.createElement('p'); root.append(loose); }
-      one(n, loose);
+      if (t === 'ul') { flush(); const u = doc.createElement('ul'); if (n.classList.contains('al-c')) u.className = 'al-c'; for (const li of n.querySelectorAll('li')) { const x = doc.createElement('li'); fill(x, [...li.childNodes].filter((c) => !['UL', 'OL'].includes(c.nodeName))); u.append(x); } if (u.hasChildNodes()) root.append(u); continue; }
+      if (n.nodeType === 1 && t !== 'blockquote' && n.querySelector(INNER)) { flush(); block(n); continue; }
+      if (t) { flush(); const x = doc.createElement(t); if (n.classList.contains('al-c')) x.className = 'al-c'; fill(x, n.childNodes); root.append(x); continue; }
+      loose.push(n);
     }
+    flush();
   };
   block(src);
   return root.innerHTML;
 }
-const htmlText = (html) => { const d = new DOMParser().parseFromString(html || '', 'text/html'); d.querySelectorAll('br').forEach((x) => x.replaceWith('\n')); d.querySelectorAll('p,h2,blockquote,figcaption').forEach((x) => x.append('\n')); return d.body.textContent.replace(/\n+/g, '\n').trim(); };
+const htmlText = (html) => { const d = new DOMParser().parseFromString(html || '', 'text/html'); d.querySelectorAll('br').forEach((x) => x.replaceWith('\n')); d.querySelectorAll('p,h2,blockquote,figcaption,li').forEach((x) => x.append('\n')); return d.body.textContent.replace(/\n+/g, '\n').trim(); };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const textToHtml = (t) => String(t || '').split(/\n+/).filter((x) => x.trim()).map((x) => '<p>' + esc(x) + '</p>').join('');
+/* 예전 메모(글자만 있는 것)를 줄 그대로 옮긴다. */
+const linesHtml = (t) => String(t || '').split('\n').map((x) => '<p>' + (esc(x) || '<br>') + '</p>').join('');
 const mediaIn = (html) => [...(html || '').matchAll(/data-media="([A-Za-z0-9-]+)"/g)].map((m) => m[1]);
 
 function loadImage(blob) {
@@ -184,14 +215,16 @@ async function makeEpub(book, chapters, getMedia) {
   const nav = page('차례', `<nav epub:type="toc" id="toc"><h1>차례</h1><ol>${files.map((f) => `<li><a href="${f.href}">${esc(f.title)}</a></li>`).join('')}</ol></nav>`);
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bid" xml:lang="ko"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bid">urn:uuid:${esc(book.id)}</dc:identifier><dc:title>${esc(strip(book.title || '제목 없는 책'))}</dc:title><dc:language>ko</dc:language>${book.author ? `<dc:creator>${esc(strip(book.author))}</dc:creator>` : ''}<meta property="dcterms:modified">${new Date().toISOString().slice(0, 19)}Z</meta><meta name="cover" content="cover-image"/></metadata>
-<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="style.css" media-type="text/css"/><item id="cover-image" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/><item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>${files.map((f) => `<item id="${f.id}" href="${f.href}" media-type="application/xhtml+xml"/>`).join('')}${media.map((m) => `<item id="${m.id}" href="${m.href}" media-type="${m.type}"/>`).join('')}</manifest>
+<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="style.css" media-type="text/css"/>${files.some((f) => /class="[^"]*ff-h/.test(f.data)) ? '<item id="hand" href="hand.woff2" media-type="font/woff2"/>' : ''}<item id="cover-image" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/><item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>${files.map((f) => `<item id="${f.id}" href="${f.href}" media-type="application/xhtml+xml"/>`).join('')}${media.map((m) => `<item id="${m.id}" href="${m.href}" media-type="${m.type}"/>`).join('')}</manifest>
 <spine><itemref idref="cover"/><itemref idref="nav"/>${files.map((f) => `<itemref idref="${f.id}"/>`).join('')}</spine></package>`;
-  const css = 'body{font-family:serif;line-height:1.9;margin:5%}h1{font-weight:normal;line-height:1.4;margin:1.5em 0 1em}h2{font-weight:normal;margin:2em 0 .8em}p{margin:0 0 1.2em}blockquote{margin:1.5em}hr{width:30%;margin:2.5em auto;border:0;border-top:1px solid #888}figure{margin:1.5em 0;text-align:center}img,video{max-width:100%}figcaption{font-size:.85em}.banner img{width:100%}';
+  const hand = files.some((f) => /class="[^"]*ff-h/.test(f.data)) ? await (await fetch('hand.woff2')).blob() : null;
+  const css = (hand ? '@font-face{font-family:DiaryHand;src:url(hand.woff2)}' : '') + 'body{font-family:serif;line-height:1.9;margin:5%}h1{font-weight:normal;line-height:1.4;margin:1.5em 0 1em}h2{font-weight:normal;margin:2em 0 .8em}ul{margin:0 0 1.2em;padding-left:1.4em}.al-c{text-align:center}ul.al-c{list-style-position:inside;padding:0}.hl-y{background:#fbe7a8}.hl-p{background:#f6ccd5}.hl-g{background:#cfe6d5}.hl-b{background:#cfdff3}.cl-r{color:#8a2740}.cl-g{color:#2c6a49}.cl-o{color:#7a5f16}.cl-s{color:#6b645b}.sz-s{font-size:.82em}.sz-l{font-size:1.3em}.sz-x{font-size:1.7em}.ff-g{font-family:sans-serif}.ff-h{font-family:DiaryHand,cursive}p{margin:0 0 1.2em}blockquote{margin:1.5em}hr{width:30%;margin:2.5em auto;border:0;border-top:1px solid #888}figure{margin:1.5em 0;text-align:center}img,video{max-width:100%}figcaption{font-size:.85em}.banner img{width:100%}';
   const blob = await makeZip([
     { name: 'mimetype', data: 'application/epub+zip' },
     { name: 'META-INF/container.xml', data: '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>' },
     { name: 'OEBPS/content.opf', data: opf }, { name: 'OEBPS/nav.xhtml', data: nav }, { name: 'OEBPS/style.css', data: css },
     { name: 'OEBPS/cover.jpg', data: cover }, { name: 'OEBPS/cover.xhtml', data: page(book.title || '표지', '<div class="banner"><img src="cover.jpg" alt="표지"/></div>') },
+    ...(hand ? [{ name: 'OEBPS/hand.woff2', data: hand }] : []),
     ...files.map((f) => ({ name: 'OEBPS/' + f.href, data: f.data })),
     ...media.map((m) => ({ name: 'OEBPS/' + m.href, data: m.blob }))
   ], 'application/epub+zip');

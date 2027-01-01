@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = 4; // sw.js의 숫자와 같이 올린다
+const VERSION = 5; // sw.js의 숫자와 같이 올린다
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheetEl = $('#sheet'), DOW = '일월화수목금토';
 const I = (d) => `<svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
@@ -72,9 +72,10 @@ async function paint() {
   const next = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean), same = next.join() === route.join();
   const y = scrollY; route = next;
   const name = SCREENS[route[0]] ? route[0] : 'memos';
-  const tab = { memos: 'memos', calendar: 'calendar', books: 'books', book: 'books', settings: 'settings', trash: 'settings' }[name];
-  document.body.className = tab ? 'tabs' : name === 'write' ? 'editing' : '';
-  $('#tabs').hidden = !tab;
+  const tab = { memos: 'memos', memo: 'memos', calendar: 'calendar', books: 'books', book: 'books', write: 'books', read: 'books', settings: 'settings', trash: 'settings' }[name];
+  // 폰에서는 글 쓰는 화면에서 아래 메뉴를 숨긴다. 노트북에서는 왼쪽 메뉴를 늘 그대로 둬서 화면이 밀리지 않게 한다.
+  document.body.className = ['memo', 'write', 'read'].includes(name) ? 'notab' : '';
+  $('#tabs').hidden = false;
   $('#tabs').innerHTML = [['memos', '메모장'], ['calendar', '달력'], ['books', '책'], ['settings', '설정']].map(([k, l]) => `<a href="#/${k}" ${k === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('');
   view.className = '';
   await SCREENS[name](route[1], route[2]);
@@ -186,7 +187,7 @@ const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight +
 SCREENS.memo = async (id, where) => {
   let m = Store.get(id), saved = !!m;
   if (!m) {
-    if (id !== 'new') { swap('#/memos'); route = []; return SCREENS.memos().then(() => { document.body.className = 'tabs'; $('#tabs').hidden = false; }); }
+    if (id !== 'new') { swap('#/memos'); route = []; return SCREENS.memos().then(() => { document.body.className = ''; }); }
     m = Store.make('memo', { date: localDate(), title: '', keywords: [], html: '', text: '', songs: [], media: [] });
     const all = Store.memos(), [how, x] = (where || '').split('_');
     if (how === 'day') { m.date = x; const i = all.findIndex((a) => a.date <= x); m.order = await Store.slot(all, i < 0 ? all.length : i, true); }
@@ -473,6 +474,10 @@ document.addEventListener('visibilitychange', () => {
   else { if (Lock.away && Date.now() - Lock.away > 60000 && !Lock.pause) Lock.show(); Lock.away = 0; autoSync(500); }
 });
 addEventListener('online', () => autoSync(500));
+// 노트북 터치패드에 두 손가락이 스쳐서 확대되는 것만 막는다. Ctrl을 누른 확대와 Ctrl +, -는 그대로 된다.
+let ctrl = false;
+addEventListener('keydown', (e) => { ctrl = e.ctrlKey || e.metaKey; }); addEventListener('keyup', (e) => { ctrl = e.ctrlKey || e.metaKey; }); addEventListener('blur', () => { ctrl = false; });
+addEventListener('wheel', (e) => { if (e.ctrlKey && !ctrl) e.preventDefault(); }, { passive: false });
 if (window.visualViewport) { const f = () => { if (visualViewport.scale > 1.02) return; const k = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop); document.documentElement.style.setProperty('--kb', k + 'px'); document.documentElement.classList.toggle('kb', k > 80); }; visualViewport.addEventListener('resize', f); visualViewport.addEventListener('scroll', f); }
 
 // 아이폰은 글 쓰는 칸을 누를 때 화면을 저절로 확대한다. 손가락 확대는 그대로 된다.

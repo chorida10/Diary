@@ -1,4 +1,5 @@
 'use strict';
+const VERSION = 4; // sw.js의 숫자와 같이 올린다
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const view = $('#view'), sheetEl = $('#sheet'), DOW = '일월화수목금토';
 const I = (d) => `<svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
@@ -344,6 +345,7 @@ SCREENS.settings = async () => {
     : `<p class="soft">로그인하면 글, 사진, 영상이 네 구글 드라이브에 백업돼. 노트북에서도 같은 계정으로 이어 쓸 수 있어.</p><div class="seg"><button class="btn wine" data-act="login" ${Sync.clientId ? '' : 'disabled'}>구글로 로그인</button><button class="btn" data-act="client">${Sync.clientId ? '클라이언트 ID 바꾸기' : '클라이언트 ID 넣기'}</button></div>${Sync.clientId ? '' : '<p class="soft small" style="margin-top:12px">처음 한 번은 구글에서 받은 클라이언트 ID를 넣어야 해.</p>'}`}</section>
   <section class="set"><h2>파일로 백업</h2><p class="soft">사진과 영상까지 파일 하나로 저장해. 로그인 없이도 돼.</p><div class="seg"><button class="btn" data-act="export">파일로 내보내기</button><button class="btn" data-act="import">파일에서 불러오기</button></div></section>
   <section class="set"><h2>휴지통</h2><p class="soft">지운 글은 직접 비우기 전까지 여기 남아.</p><a class="btn" href="#/trash">휴지통 열기 ${tn ? `(${tn})` : ''}</a></section>
+  <section class="set"><h2>앱 버전 ${VERSION}</h2><button class="btn" data-act="update">새 버전 확인하기</button></section>
   ${est ? `<p class="soft small">이 기기에서 쓰는 공간 ${(est.usage / 1048576).toFixed(1)}MB</p>` : ''}`;
 };
 SCREENS.trash = async () => {
@@ -437,6 +439,11 @@ const ACT = {
   async face() { if (Lock.data.face) { await Lock.save({ ...Lock.data, face: '' }); } else await Lock.addFace(); await render(); },
   'lock-off'() { sheet('<h2>잠금 끄기</h2><form class="stack"><label class="field"><span>지금 비밀번호</span><input type="password" name="old" required autocomplete="off" autofocus></label><button class="btn wine">잠금 끄기</button><button type="button" class="btn" data-do="close">닫기</button></form>', { submit: async (f) => { if (!await Lock.check(f.get('old'))) return toast('비밀번호가 달라'); await Lock.save(null); closeSheet(); await render(); } }); },
   client() { sheet(`<h2>클라이언트 ID</h2><form class="stack"><label class="field"><span>구글에서 받은 클라이언트 ID</span><input type="text" name="id" required autocomplete="off" autocapitalize="off" spellcheck="false" autofocus value="${esc(Sync.clientId)}"></label><p class="small soft" style="margin:0">구글에 등록할 리디렉션 주소<br><code>${esc(Sync.here())}</code></p><button class="btn wine">저장</button><button type="button" class="btn" data-do="close">닫기</button></form>`, { submit: async (f) => { const v = f.get('id').trim(); if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(v)) return toast('.apps.googleusercontent.com으로 끝나는 값을 넣어줘'); await Sync.set('clientId', v); closeSheet(); await render(); } }); },
+  async update() {
+    const reg = await navigator.serviceWorker?.getRegistration(); if (!reg) return toast('이 브라우저에서는 확인할 수 없어');
+    toast('확인하는 중'); try { await reg.update(); } catch (e) { throw new Error('인터넷 연결을 확인해줘.'); }
+    if (!reg.installing && !reg.waiting) toast(`지금이 최신 버전이야 (${VERSION})`); else toast('새 버전을 받는 중이야. 곧 저절로 바뀌어');
+  },
   login: () => Sync.login(), async logout() { await Sync.logout(); await render(); toast('로그아웃했어. 글은 이 기기에 그대로 있어'); },
   async days() { if (!Sync.ready()) return Sync.login(); const l = await Sync.days(); if (!l.length) return toast('아직 드라이브에 백업이 없어'); sheet(`<h2>예전 백업 되살리기</h2><p class="soft small">고른 날의 글로 되돌려. 그 뒤에 새로 쓴 글은 그대로 남아.</p>${l.map((f) => `<button class="opt" data-do="d" data-id="${esc(f.id)}">${f.name.slice(4, 14).replace(/-/g, '.')}</button>`).join('')}<button class="opt soft" data-do="close">닫기</button>`, { d: (b) => { const { id } = b.dataset; sheet('<h2>이 날로 되돌릴까?</h2><p class="soft">그 뒤에 고친 내용은 그날 내용으로 바뀌어.</p><div class="stack"><button class="btn wine" data-do="y">되돌리기</button><button class="btn" data-do="close">닫기</button></div>', { y: async () => { closeSheet(); toast('되살리는 중'); const n = await Sync.restoreDay(id); await render(); toast(`${n}개를 되살렸어`); } }); } }); },
   async export() { toast('백업 파일을 만드는 중'); const r = await Store.exportZip(); $('#toast').replaceChildren(); await hand(r.blob, `일기장-백업-${localDate()}.zip`, '백업 파일이 준비됐어', (r.missing ? `이 기기에 없는 사진·영상 ${r.missing}개는 빠졌어. ` : '') + '파일 앱이나 노트북처럼 잃어버리지 않을 곳에 저장해줘.'); },
@@ -484,5 +491,5 @@ if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'Mac
   if (back?.error) toast(back.error); else if (back?.purpose === 'unlock') codeSheet(true); else if (back) Sync.run().then((ok) => toast(ok ? '백업했어' : Sync.error));
   if (!back) autoSync(1500);
   navigator.storage?.persist?.().catch(() => {});
-  if ('serviceWorker' in navigator && isSecureContext) { const had = navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('새 버전을 받았어', '새로고침', async () => { await ed?.flush(); location.reload(); }); }); navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch((e) => console.error(e)); }
+  if ('serviceWorker' in navigator && isSecureContext) { const had = navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) return; if (!ed && sheetEl.hidden) return location.reload(); toast('새 버전을 받았어', '새로고침', async () => { await ed?.flush(); location.reload(); }); }); navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch((e) => console.error(e)); }
 })();

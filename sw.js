@@ -1,6 +1,6 @@
 // 앱 파일을 기기에 저장해 두어 인터넷 없이도 열리게 한다.
 // 앱 파일을 고쳐서 다시 올릴 때는 아래 숫자를 하나 올린다.
-const CACHE = 'diary-app-3';
+const CACHE = 'diary-app-4';
 const FILES = ['./', 'index.html', 'style.css', 'files.js', 'store.js', 'sync.js', 'editor.js', 'app.js',
   'manifest.webmanifest', 'gowun-regular.woff2', 'gowun-bold.woff2', 'hand.woff2', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 

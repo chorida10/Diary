@@ -28,7 +28,7 @@ function liven(root) {
 
 const FMT = [
   ['모양', [['b', '<b>굵게</b>'], ['i', '<i>기울임</i>'], ['u', '<u>밑줄</u>'], ['s', '<s>취소선</s>']]],
-  ['문단', [['h2', '소제목'], ['quote', '인용'], ['list', '목록'], ['center', '가운데']]],
+  ['문단', [['h2', '소제목'], ['quote', '인용'], ['line', '구분선'], ['list', '목록'], ['center', '가운데']]],
   ['형광펜', [['hl:', '없음'], ['hl:y', '노랑'], ['hl:p', '분홍'], ['hl:g', '초록'], ['hl:b', '파랑']]],
   ['글씨색', [['cl:', '기본'], ['cl:r', '와인'], ['cl:g', '초록'], ['cl:o', '황금'], ['cl:s', '회색']]],
   ['크기', [['sz:s', '작게'], ['sz:', '보통'], ['sz:l', '크게'], ['sz:x', '아주 크게']]],
@@ -55,10 +55,10 @@ function rich(body, onchange) {
     if (body.contains(p[0]) && body.contains(p[2]) && p[0] !== body) s.setBaseAndExtent(...p); else if (first) caret(first, true);
   };
   const as = (tag, from) => { const n = document.createElement(tag); if (from.classList?.contains('al-c')) n.className = 'al-c'; n.append(...from.childNodes); if (!n.hasChildNodes()) n.append(document.createElement('br')); return n; };
-  const setBlocks = (kind) => keepCaret(() => {
+  const setBlocks = (kind, cls) => keepCaret(() => {
     let l = blocks(); if (!l.length) return null;
     if (kind === 'center') { const on = l.every((n) => n.classList.contains('al-c')); l.forEach((n) => { n.classList.toggle('al-c', !on); if (!n.className) n.removeAttribute('class'); }); return l[0]; }
-    const tag = { h2: 'H2', quote: 'BLOCKQUOTE', list: 'UL' }[kind], off = l.every((n) => n.nodeName === tag);
+    const tag = { h2: 'H2', quote: 'BLOCKQUOTE', list: 'UL' }[kind], off = cls === undefined ? l.every((n) => n.nodeName === tag) : cls === 'off';
     if (kind === 'list' && !off) {
       const ul = document.createElement('ul'); l[0].before(ul);
       l.forEach((n) => { if (n.nodeName === 'UL') ul.append(...n.children); else ul.append(as('li', n)); n.remove(); });
@@ -66,7 +66,7 @@ function rich(body, onchange) {
     }
     l = l.flatMap((n) => { if (n.nodeName !== 'UL') return [n]; const ps = [...n.children].map((li) => as('p', li)); n.replaceWith(...ps); return ps; });
     if (kind === 'list') return l[0];
-    return l.map((n) => { const x = as(off ? 'p' : tag, n); n.replaceWith(x); return x; })[0];
+    return l.map((n) => { const x = as(off ? 'p' : tag, n); if (cls && !off) x.classList.add(cls); n.replaceWith(x); return x; })[0];
   });
   /* 커서만 있을 때 형광펜을 끄면 칠한 글 밖으로 커서를 꺼낸다. 다른 모양은 이어간다. */
   const leaveMark = (ex) => {
@@ -83,7 +83,7 @@ function rich(body, onchange) {
     back(); const [g, v] = k.split(':'), ex = (c, x) => { document.execCommand('styleWithCSS', false, false); document.execCommand(c, false, x); };
     const point = getSelection().isCollapsed;
     if (v === undefined && 'bius'.includes(g)) { const was = (pend[g] ?? styleAt(body, getSelection().focusNode)[g]) || ''; ex({ b: 'bold', i: 'italic', u: 'underline', s: 'strikeThrough' }[g]); if (point) pend[g] = !was; }
-    else if (v === undefined) setBlocks(g);
+    else if (v === undefined || g === 'quote') setBlocks(g, v);
     else {
       if (g === 'hl' && !v && point) leaveMark(ex); else if (g === 'hl') ex('hiliteColor', v ? HL[v] : 'transparent');
       if (g === 'cl') ex('foreColor', v ? CL[v] : CL0);
@@ -124,7 +124,8 @@ function rich(body, onchange) {
   };
   document.addEventListener('selectionchange', onsel);
   blank();
-  return { insert, fmt, mark, back };
+  const picked = () => range && !range.collapsed && body.contains(range.commonAncestorContainer) ? range.toString() : '';
+  return { insert, fmt, mark, back, picked };
 }
 /* 누를 때 글의 선택이 풀리지 않게 한다. */
 function holdFocus(el) { el.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); }); }

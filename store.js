@@ -63,6 +63,7 @@ const Store = {
   async purge() {
     const gone = [...this.items.values()].filter((i) => i.deleted && !i.purged);
     if (gone.length) await this.put(...gone.map((i) => ({ id: i.id, type: i.type, created: i.created, order: i.order, deleted: i.deleted, purged: true })));
+    await this.tx('meta', 'readwrite', (s) => { gone.forEach((i) => s.delete('ver:' + i.id)); });
     await this.dropLooseMedia();
   },
 
@@ -162,10 +163,12 @@ function safeItem(r) {
   if (r.purged) return { ...i, purged: true };
   const keywords = list(r.keywords).filter((k) => typeof k === 'string' && k.trim()).map((k) => k.trim().slice(0, 40)).slice(0, 20);
   const html = r.type === 'memo' ? cleanHtml(typeof r.html === 'string' ? r.html : linesHtml(s(r.text))) : '';
-  if (r.type === 'memo') return { ...i, title: s(r.title), keywords, html, date: /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : '2027-01-01', text: typeof r.html === 'string' ? htmlText(html) : s(r.text),
+  const one = (v, l) => l.includes(v) ? v : '', k = r.look || {};
+  const top = { sub: s(r.sub), banner: isId(r.banner) ? r.banner : '', bannerY: Math.max(0, Math.min(100, Number.isFinite(r.bannerY) ? r.bannerY : 50)), tall: !!r.tall, look: { al: one(k.al, ['c']), ff: one(k.ff, ['g', 'h']), sz: one(k.sz, ['s', 'l']), cl: one(k.cl, ['r', 'g', 'o', 's']) } };
+  if (r.type === 'memo') return { ...i, title: s(r.title), ...top, keywords, html, date: /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : '2027-01-01', text: typeof r.html === 'string' ? htmlText(html) : s(r.text),
     songs: list(r.songs).filter((x) => x && s(x.title)).map((x) => ({ title: s(x.title), artist: s(x.artist) })),
     media: list(r.media).filter((m) => m && isId(m.id)).map((m) => ({ id: m.id, kind: m.kind === 'video' ? 'video' : 'image' })) };
   if (r.type === 'book') return { ...i, title: s(r.title), subtitle: s(r.subtitle), author: s(r.author), color: /^#[0-9a-fA-F]{6}$/.test(r.color) ? r.color : '#5E1526', cover: isId(r.cover) ? r.cover : '' };
   if (!isId(r.bookId)) return null;
-  return { ...i, bookId: r.bookId, title: s(r.title), keywords, html: cleanHtml(s(r.html)), banner: isId(r.banner) ? r.banner : '' };
+  return { ...i, bookId: r.bookId, title: s(r.title), keywords, html: cleanHtml(s(r.html)), ...top, done: !!r.done };
 }

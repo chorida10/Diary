@@ -88,6 +88,7 @@ const INNER = 'p,div,h1,h2,h3,blockquote,hr,figure,ul,ol';
 const SKIP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'BUTTON', 'IMG', 'VIDEO', 'IFRAME', 'OBJECT', 'SVG', 'MATH']);
 const isId = (s) => /^[A-Za-z0-9-]{1,64}$/.test(s || '');
 
+const shape = (to, n, list) => { const c = list.filter((x) => n.classList.contains(x)).join(' '); if (c) to.className = c; };
 function cleanHtml(html) {
   const src = new DOMParser().parseFromString('<body>' + (html || ''), 'text/html').body;
   const doc = document.implementation.createHTMLDocument(''), root = doc.createElement('div');
@@ -120,16 +121,16 @@ function cleanHtml(html) {
     for (const n of from.childNodes) {
       if ((n.nodeType !== 1 && n.nodeType !== 3) || bad(n)) continue;
       const t = n.nodeType === 1 ? KEEP[n.nodeName] : null;
-      if (t === 'hr') { flush(); root.append(doc.createElement('hr')); continue; }
+      if (t === 'hr') { flush(); const h = doc.createElement('hr'); shape(h, n, ['r-l', 'r-d']); root.append(h); continue; }
       if (t === 'figure') {
         flush(); if (!isId(n.dataset.media)) continue;
         const f = doc.createElement('figure'), c = doc.createElement('figcaption'), cap = n.querySelector('figcaption');
-        f.dataset.media = n.dataset.media; f.dataset.kind = n.dataset.kind === 'video' ? 'video' : 'image';
+        f.dataset.media = n.dataset.media; f.dataset.kind = n.dataset.kind === 'video' ? 'video' : 'image'; shape(f, n, ['w-s', 'w-f', 'w-h']);
         c.textContent = cap ? cap.textContent.trim() : ''; f.append(c); root.append(f); continue;
       }
       if (t === 'ul') { flush(); const u = doc.createElement('ul'); if (n.classList.contains('al-c')) u.className = 'al-c'; for (const li of n.querySelectorAll('li')) { const x = doc.createElement('li'); fill(x, [...li.childNodes].filter((c) => !['UL', 'OL'].includes(c.nodeName))); u.append(x); } if (u.hasChildNodes()) root.append(u); continue; }
       if (n.nodeType === 1 && t !== 'blockquote' && n.querySelector(INNER)) { flush(); block(n); continue; }
-      if (t) { flush(); const x = doc.createElement(t); if (n.classList.contains('al-c')) x.className = 'al-c'; fill(x, n.childNodes); root.append(x); continue; }
+      if (t) { flush(); const x = doc.createElement(t); shape(x, n, t === 'blockquote' ? ['al-c', 'q-m', 'q-l', 'q-b'] : ['al-c']); fill(x, n.childNodes); root.append(x); continue; }
       loose.push(n);
     }
     flush();
@@ -207,7 +208,7 @@ async function makeEpub(book, chapters, getMedia) {
     const ser = new XMLSerializer();
     const body = strip([...d.body.childNodes].map((n) => ser.serializeToString(n)).join(''));
     const banner = ch.banner ? await need(ch.banner) : null;
-    files.push({ id: 'c' + (i + 1), href: `c${i + 1}.xhtml`, title, data: page(title, (banner ? `<div class="banner"><img src="${banner.href}" alt=""/></div>` : '') + `<h1>${esc(title)}</h1>` + body) });
+    files.push({ id: 'c' + (i + 1), href: `c${i + 1}.xhtml`, title, data: page(title, (banner ? `<div class="banner"><img src="${banner.href}" alt=""/></div>` : '') + `<h1${lookCls(ch.look) ? ` class="${lookCls(ch.look)}"` : ''}>${esc(title)}</h1>` + (ch.sub ? `<p class="sub${ch.look?.al ? ' al-c' : ''}">${esc(strip(ch.sub))}</p>` : '') + body) });
   }
   const photo = book.cover ? await getMedia(book.cover) : null;
   const cover = await drawCover(book, photo && photo.blob);
@@ -218,7 +219,7 @@ async function makeEpub(book, chapters, getMedia) {
 <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="style.css" media-type="text/css"/>${files.some((f) => /class="[^"]*ff-h/.test(f.data)) ? '<item id="hand" href="hand.woff2" media-type="font/woff2"/>' : ''}<item id="cover-image" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/><item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>${files.map((f) => `<item id="${f.id}" href="${f.href}" media-type="application/xhtml+xml"/>`).join('')}${media.map((m) => `<item id="${m.id}" href="${m.href}" media-type="${m.type}"/>`).join('')}</manifest>
 <spine><itemref idref="cover"/><itemref idref="nav"/>${files.map((f) => `<itemref idref="${f.id}"/>`).join('')}</spine></package>`;
   const hand = files.some((f) => /class="[^"]*ff-h/.test(f.data)) ? await (await fetch('hand.woff2')).blob() : null;
-  const css = (hand ? '@font-face{font-family:DiaryHand;src:url(hand.woff2)}' : '') + 'body{font-family:serif;line-height:1.9;margin:5%}h1{font-weight:normal;line-height:1.4;margin:1.5em 0 1em}h2{font-weight:normal;margin:2em 0 .8em}ul{margin:0 0 1.2em;padding-left:1.4em}.al-c{text-align:center}ul.al-c{list-style-position:inside;padding:0}.hl-y{background:#fbe7a8}.hl-p{background:#f6ccd5}.hl-g{background:#cfe6d5}.hl-b{background:#cfdff3}.cl-r{color:#8a2740}.cl-g{color:#2c6a49}.cl-o{color:#7a5f16}.cl-s{color:#6b645b}.sz-s{font-size:.82em}.sz-l{font-size:1.3em}.sz-x{font-size:1.7em}.ff-g{font-family:sans-serif}.ff-h{font-family:DiaryHand,cursive}p{margin:0 0 1.2em}blockquote{margin:1.5em}hr{width:30%;margin:2.5em auto;border:0;border-top:1px solid #888}figure{margin:1.5em 0;text-align:center}img,video{max-width:100%}figcaption{font-size:.85em}.banner img{width:100%}';
+  const css = (hand ? '@font-face{font-family:DiaryHand;src:url(hand.woff2)}' : '') + 'body{font-family:serif;line-height:1.9;margin:5%}h1{font-weight:normal;line-height:1.4;margin:1.5em 0 1em}h2{font-weight:normal;margin:2em 0 .8em}ul{margin:0 0 1.2em;padding-left:1.4em}.al-c{text-align:center}ul.al-c{list-style-position:inside;padding:0}.hl-y{background:#fbe7a8}.hl-p{background:#f6ccd5}.hl-g{background:#cfe6d5}.hl-b{background:#cfdff3}.cl-r{color:#8a2740}.cl-g{color:#2c6a49}.cl-o{color:#7a5f16}.cl-s{color:#6b645b}.sz-s{font-size:.82em}.sz-l{font-size:1.3em}.sz-x{font-size:1.7em}.ff-g{font-family:sans-serif}.ff-h,.tff-h{font-family:DiaryHand,cursive}.tff-g{font-family:sans-serif}.tal-c{text-align:center}.tsz-s{font-size:1.5em}.tsz-l{font-size:2.5em}.tcl-r{color:#8a2740}.tcl-g{color:#2c6a49}.tcl-o{color:#7a5f16}.tcl-s{color:#6b645b}.sub{color:#6b645b;margin-top:-.6em}.q-l{border-left:2px solid #8a2740;padding-left:1em}.q-b{border:1px solid #888;padding:1em}.q-m:before{content:"\\201C";display:block;font-size:2.4em;line-height:1}hr.r-l{width:100%}hr.r-d{border-top:3px dotted #888;width:15px}.w-s{width:60%;margin-left:auto;margin-right:auto}.w-h{display:inline-block;width:48%;margin:.5em 1%;vertical-align:top}p{margin:0 0 1.2em}blockquote{margin:1.5em}hr{width:30%;margin:2.5em auto;border:0;border-top:1px solid #888}figure{margin:1.5em 0;text-align:center}img,video{max-width:100%}figcaption{font-size:.85em}.banner img{width:100%}';
   const blob = await makeZip([
     { name: 'mimetype', data: 'application/epub+zip' },
     { name: 'META-INF/container.xml', data: '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>' },
